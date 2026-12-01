@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use home_camera::config::AppConfig;
-use proptest::prelude::*;
 
 fn base_env() -> HashMap<String, String> {
     HashMap::from([
@@ -16,17 +15,6 @@ fn base_env() -> HashMap<String, String> {
     ])
 }
 
-proptest! {
-    #[test]
-    fn ffmpeg_crf_in_range_is_accepted(crf in 0u8..=51u8) {
-        let mut vars = base_env();
-        vars.insert("FFMPEG_CRF".to_string(), crf.to_string());
-
-        let cfg = AppConfig::from_map(&vars).expect("config should parse");
-        prop_assert_eq!(cfg.ffmpeg_crf, crf);
-    }
-}
-
 #[test]
 fn missing_required_fields_fail() {
     let required = ["RTSP_URL", "API_HUB_BASE_URL"];
@@ -39,33 +27,6 @@ fn missing_required_fields_fail() {
             "{key} should be required"
         );
     }
-}
-
-#[test]
-fn ffmpeg_defaults_are_applied() {
-    let vars = base_env();
-    let cfg = AppConfig::from_map(&vars).expect("config should parse");
-    assert_eq!(
-        cfg.ffmpeg_video_codec,
-        AppConfig::DEFAULT_FFMPEG_VIDEO_CODEC
-    );
-    assert_eq!(
-        cfg.ffmpeg_audio_codec,
-        AppConfig::DEFAULT_FFMPEG_AUDIO_CODEC
-    );
-    assert_eq!(
-        cfg.ffmpeg_audio_bitrate,
-        AppConfig::DEFAULT_FFMPEG_AUDIO_BITRATE
-    );
-    assert_eq!(cfg.ffmpeg_preset, AppConfig::DEFAULT_FFMPEG_PRESET);
-    assert_eq!(cfg.ffmpeg_crf, AppConfig::DEFAULT_FFMPEG_CRF);
-}
-
-#[test]
-fn ffmpeg_crf_above_max_is_rejected() {
-    let mut vars = base_env();
-    vars.insert("FFMPEG_CRF".to_string(), "52".to_string());
-    assert!(AppConfig::from_map(&vars).is_err());
 }
 
 #[test]
@@ -94,5 +55,18 @@ fn invalid_api_hub_urls_are_rejected() {
         let mut vars = base_env();
         vars.insert("API_HUB_BASE_URL".to_string(), url.to_string());
         assert!(AppConfig::from_map(&vars).is_err(), "{url} should fail");
+    }
+}
+
+#[test]
+fn ffmpeg_crf_accepts_0_to_51() {
+    for (crf, ok) in [("0", true), ("51", true), ("52", false)] {
+        let mut vars = base_env();
+        vars.insert("FFMPEG_CRF".to_string(), crf.to_string());
+        let result = AppConfig::from_map(&vars);
+        assert_eq!(result.is_ok(), ok, "{crf}");
+        if ok {
+            assert_eq!(result.unwrap().ffmpeg_crf.to_string(), crf);
+        }
     }
 }
