@@ -39,7 +39,7 @@ fn numbered_segments_keep_timeline_and_legacy_names() {
         ("segment-100-000000002.part", 120500),
     ] {
         let (start, _) = segment_start(&root.path().join(name)).unwrap();
-        assert_eq!(start.unix_timestamp_nanos() / 1_000_000, expected);
+        assert_eq!(start.as_millisecond(), expected);
     }
     assert!(segment_start(&root.path().join("segment-100-000000003.part")).is_err());
 }
@@ -165,10 +165,7 @@ fn recording_window_crosses_midnight_in_jst() {
         ("2026-10-24T23:59:00Z", true),
         ("2026-10-25T00:00:00Z", false),
     ] {
-        assert_eq!(
-            allowed(OffsetDateTime::parse(utc, &Rfc3339).unwrap()),
-            expected
-        );
+        assert_eq!(allowed(utc.parse().unwrap()), expected);
     }
 }
 #[test]
@@ -219,12 +216,7 @@ async fn segment_boundaries_keep_recording_with_pending_uploads() {
         ])
         .arg(input)
         .args(["-map", "0:v:0", "-c", "copy"]);
-    segment_output(
-        &mut command,
-        &session,
-        OffsetDateTime::now_utc().unix_timestamp(),
-        1,
-    );
+    segment_output(&mut command, &session, Timestamp::now().as_second(), 1);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -299,7 +291,7 @@ async fn mock_api_hub(mock: &Mock) -> (AppConfig, tokio::task::JoinHandle<()>) {
     let vars = HashMap::from([
         ("RTSP_URL".into(), "rtsp://unused".into()),
         (
-            "API_HUB_BASE_URL".into(),
+            "API_HUB_URL".into(),
             format!("http://{}", listener.local_addr().unwrap()),
         ),
     ]);
@@ -390,10 +382,7 @@ async fn spool_survives_s3_outages() {
     let root = tempfile::tempdir().unwrap();
     let session = root.path().join("fixture-session");
     fs::create_dir(&session).unwrap();
-    let path = session.join(format!(
-        "segment-{}.part",
-        OffsetDateTime::now_utc().unix_timestamp()
-    ));
+    let path = session.join(format!("segment-{}.part", Timestamp::now().as_second()));
     fs::write(&path, include_bytes!("../../tests/fixtures/blue.mp4")).unwrap();
     // 録画確定にDBは不要。再起動後も同じmanifestを使う。
     finish(&path, "camera").await.unwrap();
@@ -405,7 +394,7 @@ async fn spool_survives_s3_outages() {
     assert!(path.with_extension("mp4").exists());
     let vars = HashMap::from([
         ("RTSP_URL".into(), "rtsp://unused".into()),
-        ("API_HUB_BASE_URL".into(), "http://127.0.0.1:1".into()),
+        ("API_HUB_URL".into(), "http://127.0.0.1:1".into()),
     ]);
     let mut config = AppConfig::from_map(&vars).unwrap();
     let mock = Mock::default();
@@ -415,7 +404,7 @@ async fn spool_survives_s3_outages() {
         .route("/s3/put_object_stream", post(put))
         .with_state(mock.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    config.api_hub_base_url = format!("http://{}", listener.local_addr().unwrap());
+    config.api_hub_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
@@ -442,16 +431,14 @@ fn fixture(session: &Path, epoch: i64) -> PathBuf {
     let file = session.join(format!("segment-{epoch}.mp4"));
     fs::write(&file, b"video fixture").unwrap();
     let path = file.with_extension("json");
-    let start = OffsetDateTime::from_unix_timestamp(epoch).unwrap();
+    let start = Timestamp::from_second(epoch).unwrap();
     atomic_json(
         &path,
         &Segment {
             id: format!("fixture-{epoch}"),
             camera_id: "camera".into(),
-            actual_start_at: start.format(&Rfc3339).unwrap(),
-            actual_end_at: (start + time::Duration::seconds(1))
-                .format(&Rfc3339)
-                .unwrap(),
+            actual_start_at: start.to_string(),
+            actual_end_at: (start + SignedDuration::from_secs(1)).to_string(),
             file_name: file.file_name().unwrap().to_str().unwrap().into(),
             object_key: format!("fixed/{epoch}.mp4"),
             size: file.metadata().unwrap().len(),
@@ -496,7 +483,7 @@ async fn invalid_manifests_do_not_block_upload_or_disappear_on_recovery() {
     let vars = HashMap::from([
         ("RTSP_URL".into(), "rtsp://unused".into()),
         (
-            "API_HUB_BASE_URL".into(),
+            "API_HUB_URL".into(),
             format!("http://{}", listener.local_addr().unwrap()),
         ),
     ]);

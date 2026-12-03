@@ -56,7 +56,7 @@ pub(super) async fn transfer(
         bail!("spool file changed; preserving for inspection");
     }
     let head = || {
-        http.post(format!("{}/s3/head_object", config.api_hub_base_url))
+        http.post(format!("{}/s3/head_object", config.api_hub_url))
             .json(&json!({"bucket":config.s3_bucket,"key":segment.object_key}))
             .send()
     };
@@ -155,7 +155,7 @@ pub(super) async fn upload_one(
                 continue;
             }
         };
-        if segment.next_attempt_at > OffsetDateTime::now_utc().unix_timestamp() {
+        if segment.next_attempt_at > Timestamp::now().as_second() {
             continue;
         }
         attempted = true;
@@ -189,7 +189,7 @@ pub(super) async fn upload_one(
             Err(error) => {
                 eprintln!("camera upload retry for {}: {error:#}", segment.id);
                 segment.attempts = segment.attempts.saturating_add(1);
-                segment.next_attempt_at = OffsetDateTime::now_utc().unix_timestamp()
+                segment.next_attempt_at = Timestamp::now().as_second()
                     + (10_i64 * 2_i64.pow(segment.attempts.min(7))).min(900);
                 atomic_json(&path, &segment)?;
             }

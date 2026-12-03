@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 thiserror = "2"
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "process", "signal", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 anyhow = "1.0"

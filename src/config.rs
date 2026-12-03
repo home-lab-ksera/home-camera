@@ -5,7 +5,7 @@ use crate::error::AppError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub rtsp_url: String,
-    pub api_hub_base_url: String,
+    pub api_hub_url: String,
     pub s3_bucket: String,
     pub camera_id: String,
     pub ffmpeg_video_codec: String,
@@ -41,9 +41,9 @@ impl AppConfig {
             });
         }
 
-        let api_hub_base_url = required(vars, "API_HUB_BASE_URL")?;
-        let url = reqwest::Url::parse(&api_hub_base_url).map_err(|e| AppError::InvalidEnv {
-            name: "API_HUB_BASE_URL",
+        let api_hub_url = required(vars, "API_HUB_URL")?;
+        let url = reqwest::Url::parse(&api_hub_url).map_err(|e| AppError::InvalidEnv {
+            name: "API_HUB_URL",
             reason: e.to_string(),
         })?;
         if !matches!(url.scheme(), "http" | "https")
@@ -52,11 +52,11 @@ impl AppConfig {
             || url.fragment().is_some()
         {
             return Err(AppError::InvalidEnv {
-                name: "API_HUB_BASE_URL",
+                name: "API_HUB_URL",
                 reason: "must be an HTTP(S) base URL without query or fragment".to_string(),
             });
         }
-        let api_hub_base_url = api_hub_base_url.trim_end_matches('/').to_string();
+        let api_hub_url = api_hub_url.trim_end_matches('/').to_string();
         let s3_bucket = vars
             .get("S3_BUCKET")
             .cloned()
@@ -129,7 +129,7 @@ impl AppConfig {
 
         Ok(Self {
             rtsp_url,
-            api_hub_base_url,
+            api_hub_url,
             s3_bucket,
             camera_id,
             ffmpeg_video_codec,

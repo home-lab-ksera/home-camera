@@ -23,7 +23,7 @@
 | 変数 | 既定 | 内容 |
 |---|---|---|
 | `RTSP_URL` | （recorder で必須） | カメラの URL。uploader には要らない |
-| `API_HUB_BASE_URL` | （必須） | api-hub の URL。S3 の認証情報は api-hub が持つ |
+| `API_HUB_URL` | （必須） | api-hub の URL。S3 の認証情報は api-hub が持つ |
 | `SPOOL_DIR` | `/spool` | spool の場所 |
 | `SEGMENT_SECONDS` | `3600` | 1 ファイルの長さ（10〜3600 秒） |
 | `SPOOL_MAX_BYTES` | 80GiB | spool の上限 |
