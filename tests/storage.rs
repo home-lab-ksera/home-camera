@@ -55,7 +55,7 @@ async fn upload_with_status(status: u16) -> Result<(), home_camera::error::AppEr
     });
     let config = AppConfig::from_map(&HashMap::from([
         ("RTSP_URL".into(), "rtsp://camera/live".into()),
-        ("API_HUB_BASE_URL".into(), format!("http://{address}/")),
+        ("API_HUB_URL".into(), format!("http://{address}/")),
     ]))
     .unwrap();
     let path = std::env::temp_dir().join(format!(

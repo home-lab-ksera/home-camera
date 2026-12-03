@@ -54,7 +54,7 @@ async fn put(
         .timeout(std::time::Duration::from_secs(3600))
         .build()
         .map_err(|e| AppError::S3Upload(e.to_string()))?
-        .post(format!("{}/s3/put_object_stream", config.api_hub_base_url))
+        .post(format!("{}/s3/put_object_stream", config.api_hub_url))
         .query(&[("bucket", config.s3_bucket.as_str()), ("key", key)])
         .header(reqwest::header::CONTENT_TYPE, content_type)
         .header(reqwest::header::CONTENT_LENGTH, size)

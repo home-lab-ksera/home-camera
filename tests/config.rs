@@ -2,71 +2,47 @@ use std::collections::HashMap;
 
 use home_camera::config::AppConfig;
 
-fn base_env() -> HashMap<String, String> {
-    HashMap::from([
+fn config(changes: &[(&str, Option<&str>)]) -> Result<AppConfig, home_camera::error::AppError> {
+    let mut vars = HashMap::from([
         (
             "RTSP_URL".to_string(),
             "rtsp://camera.local/live".to_string(),
         ),
         (
-            "API_HUB_BASE_URL".to_string(),
+            "API_HUB_URL".to_string(),
             "http://api-hub.sandbox.svc:3000".to_string(),
         ),
-    ])
-}
-
-#[test]
-fn missing_required_fields_fail() {
-    let required = ["RTSP_URL", "API_HUB_BASE_URL"];
-
-    for key in required {
-        let mut vars = base_env();
-        vars.remove(key);
-        assert!(
-            AppConfig::from_map(&vars).is_err(),
-            "{key} should be required"
-        );
+    ]);
+    for (key, value) in changes {
+        match value {
+            Some(value) => vars.insert(key.to_string(), value.to_string()),
+            None => vars.remove(*key),
+        };
     }
+    AppConfig::from_map(&vars)
 }
 
+/// 起動時に止めるべき設定。どれかが通ると、録画や送信が実行時に壊れる。
 #[test]
-fn empty_new_ffmpeg_settings_are_rejected() {
-    for key in [
-        "FFMPEG_VIDEO_CODEC",
-        "FFMPEG_AUDIO_CODEC",
-        "FFMPEG_AUDIO_BITRATE",
+fn invalid_settings_are_rejected() {
+    for (key, value) in [
+        ("RTSP_URL", None),
+        ("API_HUB_URL", None),
+        ("API_HUB_URL", Some("")),
+        ("API_HUB_URL", Some("   ")),
+        ("API_HUB_URL", Some("file:///tmp/api")),
+        ("API_HUB_URL", Some("http://")),
+        ("API_HUB_URL", Some("http://api-hub?key=x")),
+        ("API_HUB_URL", Some("http://api-hub#fragment")),
+        ("FFMPEG_VIDEO_CODEC", Some("   ")),
+        ("FFMPEG_AUDIO_CODEC", Some("   ")),
+        ("FFMPEG_AUDIO_BITRATE", Some("   ")),
+        ("FFMPEG_CRF", Some("52")),
     ] {
-        let mut vars = base_env();
-        vars.insert(key.to_string(), "   ".to_string());
-        assert!(AppConfig::from_map(&vars).is_err(), "{key} should fail");
+        assert!(config(&[(key, value)]).is_err(), "{key}={value:?}");
     }
-}
-
-#[test]
-fn invalid_api_hub_urls_are_rejected() {
-    for url in [
-        "",
-        "   ",
-        "file:///tmp/api",
-        "http://",
-        "http://api-hub?key=x",
-        "http://api-hub#fragment",
-    ] {
-        let mut vars = base_env();
-        vars.insert("API_HUB_BASE_URL".to_string(), url.to_string());
-        assert!(AppConfig::from_map(&vars).is_err(), "{url} should fail");
-    }
-}
-
-#[test]
-fn ffmpeg_crf_accepts_0_to_51() {
-    for (crf, ok) in [("0", true), ("51", true), ("52", false)] {
-        let mut vars = base_env();
-        vars.insert("FFMPEG_CRF".to_string(), crf.to_string());
-        let result = AppConfig::from_map(&vars);
-        assert_eq!(result.is_ok(), ok, "{crf}");
-        if ok {
-            assert_eq!(result.unwrap().ffmpeg_crf.to_string(), crf);
-        }
+    for crf in ["0", "51"] {
+        let parsed = config(&[("FFMPEG_CRF", Some(crf))]).unwrap();
+        assert_eq!(parsed.ffmpeg_crf.to_string(), crf);
     }
 }

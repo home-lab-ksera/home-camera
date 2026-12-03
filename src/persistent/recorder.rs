@@ -43,8 +43,8 @@ pub(super) struct Metrics {
     pub(super) heartbeat: Option<Instant>,
     pub(super) stats_success: bool,
 }
-pub(super) fn allowed(now: OffsetDateTime) -> bool {
-    let hour = now.to_offset(UtcOffset::from_hms(9, 0, 0).unwrap()).hour();
+pub(super) fn allowed(now: Timestamp) -> bool {
+    let hour = Offset::constant(9).to_datetime(now).hour();
     !(9..19).contains(&hour)
 }
 pub(super) async fn stop(child: &mut Child) {
@@ -157,7 +157,7 @@ pub(super) async fn recorder() -> Result<()> {
         }
         let (bytes, age, partial, invalid) = sampled;
         let blocked = bytes >= max || fs2::available_space(&root)? < 2 * 1024 * 1024 * 1024;
-        let active_time = allowed(OffsetDateTime::now_utc());
+        let active_time = allowed(Timestamp::now());
         recording_progress.observe(active_time, blocked, Instant::now());
         {
             let mut v = metrics.lock().unwrap();
@@ -200,7 +200,7 @@ pub(super) async fn recorder() -> Result<()> {
             segment_output(
                 &mut command,
                 &session,
-                OffsetDateTime::now_utc().unix_timestamp(),
+                Timestamp::now().as_second(),
                 seconds,
             );
             command

@@ -23,8 +23,8 @@ pub(super) struct Segment {
 
 pub(super) fn read_segment(path: &Path) -> Result<Segment> {
     let segment: Segment = serde_json::from_reader(File::open(path)?)?;
-    let start = OffsetDateTime::parse(&segment.actual_start_at, &Rfc3339)?;
-    let end = OffsetDateTime::parse(&segment.actual_end_at, &Rfc3339)?;
+    let start: Timestamp = segment.actual_start_at.parse()?;
+    let end: Timestamp = segment.actual_end_at.parse()?;
     if segment.id.is_empty()
         || segment.camera_id.is_empty()
         || segment.object_key.is_empty()
@@ -151,7 +151,7 @@ pub(super) fn closed_segments(session: &Path) -> Result<Vec<ClosedSegment>> {
     Ok(result)
 }
 
-pub(super) fn segment_start(path: &Path) -> Result<(OffsetDateTime, String)> {
+pub(super) fn segment_start(path: &Path) -> Result<(Timestamp, String)> {
     let stem = path
         .file_stem()
         .context("segment filename missing")?
@@ -164,7 +164,7 @@ pub(super) fn segment_start(path: &Path) -> Result<(OffsetDateTime, String)> {
         Some((epoch, sequence)) => (epoch.parse::<i64>()?, Some(sequence.parse::<usize>()?)),
         None => (identity.parse::<i64>()?, None), // 既存spoolの時刻だけの名前も回収できる。
     };
-    let mut start = OffsetDateTime::from_unix_timestamp(epoch)?;
+    let mut start = Timestamp::from_second(epoch)?;
     if let Some(sequence) = sequence {
         let rows = closed_segments(path.parent().context("session directory missing")?)?;
         let offset = if let Some(row) = rows.get(sequence) {
@@ -178,7 +178,7 @@ pub(super) fn segment_start(path: &Path) -> Result<(OffsetDateTime, String)> {
         } else {
             bail!("segment start timestamp missing");
         };
-        start += time::Duration::milliseconds((offset * 1000.0) as i64);
+        start = start.checked_add(SignedDuration::from_millis((offset * 1000.0) as i64))?;
     }
     Ok((start, identity.to_owned()))
 }
@@ -218,7 +218,7 @@ pub(super) async fn finish(path: &Path, camera: &str) -> Result<()> {
     if !duration.is_finite() || !(0.01..=86400.0).contains(&duration) {
         bail!("invalid segment duration");
     }
-    let end = start + time::Duration::milliseconds((duration * 1000.0) as i64);
+    let end = start.checked_add(SignedDuration::from_millis((duration * 1000.0) as i64))?;
     let parent = path.parent().context("session directory missing")?;
     let session = parent
         .file_name()
@@ -237,15 +237,13 @@ pub(super) async fn finish(path: &Path, camera: &str) -> Result<()> {
     let segment = Segment {
         id: format!("{session}-{identity}"),
         camera_id: camera.clone(),
-        actual_start_at: start.format(&Rfc3339)?,
-        actual_end_at: end.format(&Rfc3339)?,
+        actual_start_at: start.to_string(),
+        actual_end_at: end.to_string(),
         file_name: mp4.file_name().unwrap().to_str().unwrap().into(),
         object_key: format!(
-            "{camera}/{:04}/{:02}/{:02}/{}-{session}{}.mp4",
-            start.year(),
-            start.month() as u8,
-            start.day(),
-            start.unix_timestamp(),
+            "{camera}/{}/{}-{session}{}.mp4",
+            Offset::UTC.to_datetime(start).strftime("%Y/%m/%d"),
+            start.as_second(),
             identity
                 .split_once('-')
                 .map_or(String::new(), |(_, sequence)| format!("-{sequence}")),
@@ -297,7 +295,7 @@ pub(super) fn present<T>(result: std::io::Result<T>) -> Result<Option<T>> {
 }
 pub(super) fn stats(root: &Path) -> Result<(u64, f64, u64, u64)> {
     let mut bytes = 0;
-    let mut oldest = OffsetDateTime::now_utc().unix_timestamp();
+    let mut oldest = Timestamp::now().as_second();
     let mut partial = 0;
     let mut invalid = 0;
     for session in sessions(root)? {
@@ -324,10 +322,8 @@ pub(super) fn stats(root: &Path) -> Result<(u64, f64, u64, u64)> {
             if path.extension().is_some_and(|v| v == "json") {
                 match read_segment(&path) {
                     Ok(segment) => {
-                        oldest = oldest.min(
-                            OffsetDateTime::parse(&segment.actual_start_at, &Rfc3339)?
-                                .unix_timestamp(),
-                        )
+                        oldest =
+                            oldest.min(segment.actual_start_at.parse::<Timestamp>()?.as_second())
                     }
                     Err(_) if !path.exists() => {} // uploaderによる削除と競合した場合
                     Err(_) => invalid += 1,
@@ -337,7 +333,7 @@ pub(super) fn stats(root: &Path) -> Result<(u64, f64, u64, u64)> {
     }
     Ok((
         bytes,
-        (OffsetDateTime::now_utc().unix_timestamp() - oldest).max(0) as f64,
+        (Timestamp::now().as_second() - oldest).max(0) as f64,
         partial,
         invalid,
     ))

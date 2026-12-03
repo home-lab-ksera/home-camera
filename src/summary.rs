@@ -5,70 +5,68 @@
 //! 自宅の映像は外部サービスに出さないので、画像は送らない。
 use crate::motion::{EventKind, Report};
 use anyhow::{Context, Result, bail};
+use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::Offset};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, env, time::Duration};
-use time::{OffsetDateTime, Time, UtcOffset};
 
-const JST: UtcOffset = match UtcOffset::from_hms(9, 0, 0) {
-    Ok(offset) => offset,
-    Err(_) => panic!("JST offset"),
-};
+const JST: Offset = Offset::constant(9);
 /// 通知に並べる区間の上限。超えた分は件数だけを書く。
 const MAX_LINES: usize = 30;
+
+fn jst(time: Timestamp) -> DateTime {
+    JST.to_datetime(time)
+}
 
 /// まとめる晩。`end`（JST 09:00）より前の24時間に始まった録画を対象にする。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Night {
-    pub end: OffsetDateTime,
+    pub end: Timestamp,
 }
 
 impl Night {
     /// `now` 以前で最も新しい JST 09:00 に終わる晩。
-    pub fn ending_before(now: OffsetDateTime) -> Self {
-        let local = now.to_offset(JST);
-        let mut end = local.replace_time(Time::from_hms(9, 0, 0).expect("09:00"));
+    pub fn ending_before(now: Timestamp) -> Self {
+        let local = jst(now);
+        let mut end = local.date().at(9, 0, 0, 0);
         if end > local {
-            end -= time::Duration::days(1);
+            end = end
+                .date()
+                .yesterday()
+                .expect("date in range")
+                .at(9, 0, 0, 0);
         }
-        Self { end }
+        Self {
+            end: JST.to_timestamp(end).expect("date in range"),
+        }
     }
 
-    fn start(&self) -> OffsetDateTime {
-        self.end - time::Duration::days(1)
+    fn start(&self) -> Timestamp {
+        self.end - SignedDuration::from_hours(24)
     }
 
     fn contains(&self, epoch: i64) -> bool {
-        (self.start().unix_timestamp()..self.end.unix_timestamp()).contains(&epoch)
+        (self.start().as_second()..self.end.as_second()).contains(&epoch)
     }
 
     /// 録画のキーは UTC の日付で分かれているので、晩にかかる UTC の日付のフォルダを全部見る。
     fn prefixes(&self, camera: &str) -> Vec<String> {
         let mut days = Vec::new();
-        let mut day = self.start().to_offset(UtcOffset::UTC).date();
-        let last = (self.end - time::Duration::seconds(1))
-            .to_offset(UtcOffset::UTC)
+        let mut day = Offset::UTC.to_datetime(self.start()).date();
+        let last = Offset::UTC
+            .to_datetime(self.end - SignedDuration::from_secs(1))
             .date();
         while day <= last {
-            days.push(format!(
-                "{camera}/{:04}/{:02}/{:02}/",
-                day.year(),
-                day.month() as u8,
-                day.day()
-            ));
-            day = day.next_day().expect("date in range");
+            days.push(format!("{camera}/{}/", day.strftime("%Y/%m/%d")));
+            day = day.tomorrow().expect("date in range");
         }
         days
     }
 
     pub fn event_id(&self) -> String {
-        let day = self.end.date();
-        format!(
-            "motion-summary-{:04}-{:02}-{:02}",
-            day.year(),
-            day.month() as u8,
-            day.day()
-        )
+        jst(self.end)
+            .strftime("motion-summary-%Y-%m-%d")
+            .to_string()
     }
 }
 
@@ -98,15 +96,8 @@ enum Sidecar {
 }
 
 fn clock(epoch: f64) -> String {
-    let time = OffsetDateTime::from_unix_timestamp(epoch.floor() as i64)
-        .map(|t| t.to_offset(JST))
-        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-    format!(
-        "{:02}:{:02}:{:02}",
-        time.hour(),
-        time.minute(),
-        time.second()
-    )
+    let time = Timestamp::from_second(epoch.floor() as i64).unwrap_or(Timestamp::UNIX_EPOCH);
+    jst(time).strftime("%H:%M:%S").to_string()
 }
 
 fn offset(seconds: f32) -> String {
@@ -126,15 +117,16 @@ fn duration(seconds: f32) -> String {
 
 /// 通知の本文。動きの区間を時刻順に「時刻・長さ・ファイル名と位置」で並べる。
 pub fn compose(night: &Night, recordings: &[Recording]) -> String {
-    let start = night.end - time::Duration::hours(14);
+    let start = jst(night.end - SignedDuration::from_hours(14));
+    let end = jst(night.end);
     let header = format!(
         "昨夜のカメラ（{}/{} {:02}:00〜{}/{} {:02}:00）",
-        start.month() as u8,
+        start.month(),
         start.day(),
         start.hour(),
-        night.end.month() as u8,
-        night.end.day(),
-        night.end.hour(),
+        end.month(),
+        end.day(),
+        end.hour(),
     );
     if recordings.is_empty() {
         return format!("{header}：録画がありません。");
@@ -301,8 +293,8 @@ async fn collect(api: &ApiHub, camera: &str, night: &Night) -> Result<Vec<Record
 }
 
 pub async fn run() -> Result<()> {
-    let base = env::var("API_HUB_BASE_URL")
-        .context("API_HUB_BASE_URL is required")?
+    let base = env::var("API_HUB_URL")
+        .context("API_HUB_URL is required")?
         .trim_end_matches('/')
         .to_owned();
     let channel = env::var("SLACK_CHANNEL").context("SLACK_CHANNEL is required")?;
@@ -317,7 +309,7 @@ pub async fn run() -> Result<()> {
         base,
         bucket,
     };
-    let night = Night::ending_before(OffsetDateTime::now_utc());
+    let night = Night::ending_before(Timestamp::now());
     let recordings = collect(&api, &camera, &night).await?;
     let text = compose(&night, &recordings);
     println!("{text}");

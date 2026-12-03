@@ -8,10 +8,14 @@ use axum::{
     routing::{get, post},
 };
 use std::sync::{Arc, Mutex};
-use time::macros::datetime;
+
+/// RFC 3339 の時刻。
+fn at(time: &str) -> Timestamp {
+    time.parse().unwrap()
+}
 
 fn night() -> Night {
-    Night::ending_before(datetime!(2026-11-24 09:30 +9))
+    Night::ending_before(at("2026-11-24T09:30+09:00"))
 }
 
 fn event(kind: EventKind, start: f32, end: f32) -> Event {
@@ -38,21 +42,21 @@ const AT_22: i64 = 1_795_438_800;
 
 #[test]
 fn night_ends_at_the_latest_9am_jst() {
-    assert_eq!(AT_22, datetime!(2026-11-23 22:00 +9).unix_timestamp());
-    assert_eq!(night().end, datetime!(2026-11-24 09:00 +9));
+    assert_eq!(AT_22, at("2026-11-23T22:00+09:00").as_second());
+    assert_eq!(night().end, at("2026-11-24T09:00+09:00"));
     assert_eq!(
-        Night::ending_before(datetime!(2026-11-24 08:59 +9)).end,
-        datetime!(2026-11-23 09:00 +9)
+        Night::ending_before(at("2026-11-24T08:59+09:00")).end,
+        at("2026-11-23T09:00+09:00")
     );
     assert_eq!(
-        Night::ending_before(datetime!(2026-11-24 00:00 UTC)).end,
-        datetime!(2026-11-24 09:00 +9)
+        Night::ending_before(at("2026-11-24T00:00Z")).end,
+        at("2026-11-24T09:00+09:00")
     );
     assert_eq!(night().event_id(), "motion-summary-2026-11-24");
     // JST の 11/23 09:00〜11/24 09:00 は、UTC では 11/23 00:00〜24:00。
     assert_eq!(night().prefixes("camera"), vec!["camera/2026/11/23/"]);
     assert!(night().contains(AT_22));
-    assert!(!night().contains(datetime!(2026-11-24 09:00 +9).unix_timestamp()));
+    assert!(!night().contains(at("2026-11-24T09:00+09:00").as_second()));
 }
 
 #[test]
