@@ -7,7 +7,7 @@ edition = "2024"
 thiserror = "2"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "process", "signal", "net", "io-util"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "stream"] }
 anyhow = "1.0"
 tokio-util = { version = "0.7", features = ["io"] }
 

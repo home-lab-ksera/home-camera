@@ -75,7 +75,12 @@ pub(super) fn checksum(path: &Path) -> Result<String> {
         }
         hash.update(&chunk[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    // sha2 0.11 の finalize() の戻り値は LowerHex を実装しないので、自分で 16 進にする。
+    Ok(hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 pub(super) fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let temp = path.with_extension("json.tmp");
