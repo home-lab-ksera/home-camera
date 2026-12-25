@@ -1,4 +1,4 @@
-FROM rust:1.99.1-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 # 依存だけを先にビルドし、レイヤーのキャッシュを効かせる。src や tests を変えても依存は再ビルドしない。
