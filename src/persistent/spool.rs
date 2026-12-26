@@ -12,12 +12,9 @@ pub(super) struct Segment {
     pub(super) object_key: String,
     pub(super) size: u64,
     pub(super) checksum: String,
-    #[serde(default)]
     pub(super) attempts: u32,
-    #[serde(default)]
     pub(super) next_attempt_at: i64,
     /// 録画の送信後に、解析結果の送信に失敗した回数。
-    #[serde(default)]
     pub(super) motion_attempts: u32,
 }
 
@@ -165,26 +162,24 @@ pub(super) fn segment_start(path: &Path) -> Result<(Timestamp, String)> {
     let identity = stem
         .strip_prefix("segment-")
         .context("invalid segment filename")?;
-    let (epoch, sequence) = match identity.split_once('-') {
-        Some((epoch, sequence)) => (epoch.parse::<i64>()?, Some(sequence.parse::<usize>()?)),
-        None => (identity.parse::<i64>()?, None), // 既存spoolの時刻だけの名前も回収できる。
+    let (epoch, sequence) = identity
+        .split_once('-')
+        .context("invalid segment filename")?;
+    let mut start = Timestamp::from_second(epoch.parse::<i64>()?)?;
+    let sequence = sequence.parse::<usize>()?;
+    let rows = closed_segments(path.parent().context("session directory missing")?)?;
+    let offset = if let Some(row) = rows.get(sequence) {
+        if row.name != format!("{stem}.part") {
+            bail!("segment sequence does not match CSV");
+        }
+        row.start
+    } else if sequence == rows.len() {
+        // 停止時にCSVへ登録されなかった最後のpart。ffprobe成功時だけ回収する。
+        rows.last().map_or(0.0, |row| row.end)
+    } else {
+        bail!("segment start timestamp missing");
     };
-    let mut start = Timestamp::from_second(epoch)?;
-    if let Some(sequence) = sequence {
-        let rows = closed_segments(path.parent().context("session directory missing")?)?;
-        let offset = if let Some(row) = rows.get(sequence) {
-            if row.name != format!("{stem}.part") {
-                bail!("segment sequence does not match CSV");
-            }
-            row.start
-        } else if sequence == rows.len() {
-            // 停止時にCSVへ登録されなかった最後のpart。ffprobe成功時だけ回収する。
-            rows.last().map_or(0.0, |row| row.end)
-        } else {
-            bail!("segment start timestamp missing");
-        };
-        start = start.checked_add(SignedDuration::from_millis((offset * 1000.0) as i64))?;
-    }
+    start = start.checked_add(SignedDuration::from_millis((offset * 1000.0) as i64))?;
     Ok((start, identity.to_owned()))
 }
 
