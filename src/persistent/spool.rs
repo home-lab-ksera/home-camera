@@ -234,6 +234,9 @@ pub(super) async fn finish(path: &Path, camera: &str) -> Result<()> {
         bail!("empty segment");
     }
     let camera = sanitize_camera_id(camera);
+    let (_, sequence) = identity
+        .split_once('-')
+        .context("invalid segment filename")?;
     let segment = Segment {
         id: format!("{session}-{identity}"),
         camera_id: camera.clone(),
@@ -241,12 +244,9 @@ pub(super) async fn finish(path: &Path, camera: &str) -> Result<()> {
         actual_end_at: end.to_string(),
         file_name: mp4.file_name().unwrap().to_str().unwrap().into(),
         object_key: format!(
-            "{camera}/{}/{}-{session}{}.mp4",
+            "{camera}/{}/{}-{session}-{sequence}.mp4",
             Offset::UTC.to_datetime(start).strftime("%Y/%m/%d"),
             start.as_second(),
-            identity
-                .split_once('-')
-                .map_or(String::new(), |(_, sequence)| format!("-{sequence}")),
         ),
         size: metadata.len(),
         checksum: checksum(&mp4)?,

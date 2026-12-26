@@ -20,11 +20,11 @@ fn closed_list_waits_for_newline_and_rejects_reused_names() {
     assert_eq!(closed_segments(root.path()).unwrap().len(), 1);
     fs::write(
         &csv,
-        "segment-100.part,0.000000,5909.261979\nsegment-100.part,5909.262370,7201.281315\n",
+        "segment-100-000000000.part,0.000000,5909.261979\nsegment-100-000000000.part,5909.262370,7201.281315\n",
     )
     .unwrap();
     assert!(closed_segments(root.path()).is_err());
-    fs::write(&csv, "../segment-100.part,0,1\n").unwrap();
+    fs::write(&csv, "../segment-100-000000000.part,0,1\n").unwrap();
     assert!(closed_segments(root.path()).is_err());
 }
 
