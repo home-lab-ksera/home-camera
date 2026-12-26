@@ -29,11 +29,10 @@ fn closed_list_waits_for_newline_and_rejects_reused_names() {
 }
 
 #[test]
-fn numbered_segments_keep_timeline_and_legacy_names() {
+fn numbered_segments_keep_timeline() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("segments.csv"), "segment-100-000000000.part,0.000000,10.250000\nsegment-100-000000001.part,10.250000,20.500000\n").unwrap();
     for (name, expected) in [
-        ("segment-100.part", 100000),
         ("segment-100-000000000.part", 100000),
         ("segment-100-000000001.mp4", 110250),
         ("segment-100-000000002.part", 120500),
@@ -41,6 +40,7 @@ fn numbered_segments_keep_timeline_and_legacy_names() {
         let (start, _) = segment_start(&root.path().join(name)).unwrap();
         assert_eq!(start.as_millisecond(), expected);
     }
+    assert!(segment_start(&root.path().join("segment-100.part")).is_err());
     assert!(segment_start(&root.path().join("segment-100-000000003.part")).is_err());
 }
 
@@ -76,7 +76,6 @@ async fn buffered_segments_have_unique_files_and_recover_after_stop() {
     let input = root.path().join("input.mp4");
     fs::write(&input, include_bytes!("../../tests/fixtures/blue.mp4")).unwrap();
     let mut command = Command::new(env::var("FFMPEG_BIN").expect("FFMPEG_BIN required"));
-    // 実時間待ちなしで複数境界を通過させる。旧strftime名では全行が同じ名前になる。
     command
         .args([
             "-hide_banner",
@@ -382,7 +381,10 @@ async fn spool_survives_s3_outages() {
     let root = tempfile::tempdir().unwrap();
     let session = root.path().join("fixture-session");
     fs::create_dir(&session).unwrap();
-    let path = session.join(format!("segment-{}.part", Timestamp::now().as_second()));
+    let path = session.join(format!(
+        "segment-{}-000000000.part",
+        Timestamp::now().as_second()
+    ));
     fs::write(&path, include_bytes!("../../tests/fixtures/blue.mp4")).unwrap();
     // 録画確定にDBは不要。再起動後も同じmanifestを使う。
     finish(&path, "camera").await.unwrap();
@@ -421,14 +423,14 @@ async fn spool_survives_s3_outages() {
     assert_eq!(mock.uploads.load(Ordering::SeqCst), 1);
     assert!(!manifest.exists());
     assert!(!path.with_extension("mp4").exists());
-    fs::write(session.join("segment-1.part"), b"interrupted").unwrap();
+    fs::write(session.join("segment-1-000000000.part"), b"interrupted").unwrap();
     recover(root.path(), "camera").await.unwrap();
-    assert!(session.join("segment-1.corrupt").exists());
+    assert!(session.join("segment-1-000000000.corrupt").exists());
     assert_eq!(stats(root.path()).unwrap().2, 1);
     server.abort();
 }
 fn fixture(session: &Path, epoch: i64) -> PathBuf {
-    let file = session.join(format!("segment-{epoch}.mp4"));
+    let file = session.join(format!("segment-{epoch}-000000000.mp4"));
     fs::write(&file, b"video fixture").unwrap();
     let path = file.with_extension("json");
     let start = Timestamp::from_second(epoch).unwrap();
@@ -466,11 +468,6 @@ async fn invalid_manifests_do_not_block_upload_or_disappear_on_recovery() {
     value["actual_start_at"] = json!("not-a-date");
     atomic_json(&invalid_time, &value).unwrap();
     let normal = fixture(&session, 103);
-    // 旧manifestの追加フィールド省略を確認。
-    let mut legacy: Value = serde_json::from_reader(File::open(&normal).unwrap()).unwrap();
-    legacy.as_object_mut().unwrap().remove("attempts");
-    legacy.as_object_mut().unwrap().remove("next_attempt_at");
-    atomic_json(&normal, &legacy).unwrap();
     let before = stats(root.path()).unwrap();
     assert_eq!(before.3, 3);
     assert!(before.0 > 0 && before.1 > 0.0);
