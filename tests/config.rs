@@ -31,6 +31,7 @@ fn invalid_settings_are_rejected() {
         ("API_HUB_URL", Some("")),
         ("API_HUB_URL", Some("   ")),
         ("API_HUB_URL", Some("file:///tmp/api")),
+        ("API_HUB_URL", Some("ftp://api-hub/path")),
         ("API_HUB_URL", Some("http://")),
         ("API_HUB_URL", Some("http://api-hub?key=x")),
         ("API_HUB_URL", Some("http://api-hub#fragment")),

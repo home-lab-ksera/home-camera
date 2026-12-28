@@ -559,3 +559,182 @@ async fn stalled_rtsp_connection_times_out_on_each_reconnect() {
     }
     server.abort();
 }
+
+#[test]
+fn motion_analysis_can_be_disabled_or_rejected_by_config() {
+    let names = ["MOTION_ANALYSIS", "MOTION_THRESHOLD"];
+    let saved: Vec<_> = names.iter().map(|n| (*n, env::var(n).ok())).collect();
+    for n in names {
+        // SAFETY: このテストだけが MOTION_* を読み書きする。
+        unsafe {
+            env::remove_var(n);
+        }
+    }
+    let params = motion_params().unwrap();
+    assert_eq!(params.fps, 2);
+    assert_eq!(params.threshold, 0.03);
+    assert_eq!(params.min_seconds, 3.0);
+    assert!(params.masks.is_empty());
+
+    unsafe {
+        env::set_var("MOTION_ANALYSIS", "off");
+    }
+    assert!(motion_params().is_none());
+    unsafe {
+        env::remove_var("MOTION_ANALYSIS");
+    }
+
+    unsafe {
+        env::set_var("MOTION_THRESHOLD", "0");
+    }
+    assert!(motion_params().is_none());
+    for (name, value) in saved {
+        match value {
+            Some(value) => unsafe {
+                env::set_var(name, value);
+            },
+            None => unsafe {
+                env::remove_var(name);
+            },
+        }
+    }
+}
+
+#[test]
+fn segment_manifests_reject_each_invalid_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("segment-100-000000000.mp4");
+    fs::write(&file, b"video").unwrap();
+    let valid = Segment {
+        id: "session-segment-100-000000000".into(),
+        camera_id: "camera".into(),
+        actual_start_at: "2026-01-01T00:00:00Z".into(),
+        actual_end_at: "2026-01-01T00:00:01Z".into(),
+        file_name: "segment-100-000000000.mp4".into(),
+        object_key: "camera/2026/01/01/100-session-000000000.mp4".into(),
+        size: 5,
+        checksum: "a".repeat(64),
+        attempts: 0,
+        next_attempt_at: 0,
+        motion_attempts: 0,
+    };
+    let path = file.with_extension("json");
+    let write = |segment: &Segment| atomic_json(&path, segment).unwrap();
+    write(&valid);
+    assert!(read_segment(&path).is_ok());
+
+    let cases: [fn(&mut Segment); 11] = [
+        |s| s.id.clear(),
+        |s| s.camera_id.clear(),
+        |s| s.object_key.clear(),
+        |s| s.size = 0,
+        |s| s.actual_end_at = s.actual_start_at.clone(),
+        |s| s.actual_end_at = "2025-12-31T23:59:59Z".into(),
+        |s| s.checksum = "a".repeat(63),
+        |s| s.checksum = format!("{}z", "a".repeat(63)),
+        |s| s.file_name = "../segment-100-000000000.mp4".into(),
+        |s| s.file_name = "other.mp4".into(),
+        |s| s.next_attempt_at = -1,
+    ];
+    for mutate in cases {
+        let mut segment = Segment {
+            id: valid.id.clone(),
+            camera_id: valid.camera_id.clone(),
+            actual_start_at: valid.actual_start_at.clone(),
+            actual_end_at: valid.actual_end_at.clone(),
+            file_name: valid.file_name.clone(),
+            object_key: valid.object_key.clone(),
+            size: valid.size,
+            checksum: valid.checksum.clone(),
+            attempts: valid.attempts,
+            next_attempt_at: valid.next_attempt_at,
+            motion_attempts: valid.motion_attempts,
+        };
+        mutate(&mut segment);
+        write(&segment);
+        assert!(read_segment(&path).is_err(), "{segment:?}");
+    }
+    // 時刻が読めない manifest も拒否する。
+    write(&valid);
+    let mut value: Value = serde_json::from_reader(File::open(&path).unwrap()).unwrap();
+    value["actual_start_at"] = json!("not-a-date");
+    atomic_json(&path, &value).unwrap();
+    assert!(read_segment(&path).is_err());
+}
+
+#[test]
+fn closed_segments_validate_each_row() {
+    let root = tempfile::tempdir().unwrap();
+    let csv = root.path().join("segments.csv");
+    for row in [
+        "segment-100-000000000.part,0,1,extra\n",
+        "segment-100-000000000.part,0\n",
+        "other-100-000000000.part,0,1\n",
+        "segment-100-000000000.mp4,0,1\n",
+        "segment-100-000000000.part,-1,1\n",
+        "segment-100-000000000.part,2,1\n",
+        "segment-100-000000000.part,0,86401\n",
+        "segment-100-000000000.part,NaN,1\n",
+        "segment-100-000000000.part,0,inf\n",
+        "segment-100-000000000.part,abc,1\n",
+    ] {
+        fs::write(&csv, row).unwrap();
+        assert!(closed_segments(root.path()).is_err(), "{row}");
+    }
+    fs::write(&csv, "segment-100-000000000.part,0,86400\n").unwrap();
+    assert_eq!(closed_segments(root.path()).unwrap().len(), 1);
+}
+
+#[test]
+fn spool_root_and_stats_summarize_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("session");
+    fs::create_dir(&session).unwrap();
+    let old = Timestamp::now().as_second() - 100;
+    let start = Timestamp::from_second(old).unwrap();
+    let video = session.join("segment-100-000000000.mp4");
+    fs::write(&video, b"1234567890").unwrap();
+    atomic_json(
+        &video.with_extension("json"),
+        &Segment {
+            id: "session-segment-100-000000000".into(),
+            camera_id: "camera".into(),
+            actual_start_at: start.to_string(),
+            actual_end_at: (start + SignedDuration::from_secs(1)).to_string(),
+            file_name: "segment-100-000000000.mp4".into(),
+            object_key: "k".into(),
+            size: 10,
+            checksum: checksum(&video).unwrap(),
+            attempts: 0,
+            next_attempt_at: 0,
+            motion_attempts: 0,
+        },
+    )
+    .unwrap();
+    fs::write(session.join("segment-100-000000001.corrupt"), b"corrupt").unwrap();
+    fs::write(session.join("bad.json"), b"{}").unwrap();
+    let (bytes, age, partial, invalid) = stats(dir.path()).unwrap();
+    assert_eq!(bytes, 10 + 7);
+    assert!((100.0..=110.0).contains(&age), "{age}");
+    assert_eq!(partial, 1);
+    assert_eq!(invalid, 1);
+
+    let previous = env::var_os("SPOOL_DIR");
+    // SAFETY: このテストだけが SPOOL_DIR を読み書きする。
+    unsafe {
+        env::remove_var("SPOOL_DIR");
+    }
+    assert_eq!(root(), PathBuf::from("/spool"));
+    unsafe {
+        env::set_var("SPOOL_DIR", dir.path());
+    }
+    assert_eq!(root(), dir.path());
+    match previous {
+        Some(value) => unsafe {
+            env::set_var("SPOOL_DIR", value);
+        },
+        None => unsafe {
+            env::remove_var("SPOOL_DIR");
+        },
+    }
+}

@@ -25,4 +25,6 @@ fn camera_id_is_s3_key_safe() {
     }
     assert_eq!(sanitize_camera_id("  "), "camera");
     assert_eq!(sanitize_camera_id("cam/era"), "cam_era");
+    assert_eq!(sanitize_camera_id("CAM_01-2"), "CAM_01-2");
+    assert_eq!(sanitize_camera_id(" a-b_c "), "a-b_c");
 }
