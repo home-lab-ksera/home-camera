@@ -9,7 +9,7 @@ const MOTION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub(super) const MOTION_PUT_ATTEMPTS: u32 = 3;
 
 /// 解析の設定。`MOTION_ANALYSIS=off` か設定の誤りなら解析しない（録画の送信は続ける）。
-fn motion_params() -> Option<Params> {
+pub(super) fn motion_params() -> Option<Params> {
     if env::var("MOTION_ANALYSIS").is_ok_and(|v| v == "off") {
         return None;
     }

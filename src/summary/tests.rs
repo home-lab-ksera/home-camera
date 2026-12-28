@@ -99,6 +99,30 @@ fn motion_is_listed_with_time_length_and_file_position() {
 }
 
 #[test]
+fn reports_failed_and_missing_counts_separately() {
+    let failed = vec![Recording {
+        file_name: "a.mp4".into(),
+        start: AT_22,
+        motion: Motion::Failed,
+    }];
+    let text = compose(&night(), &failed);
+    assert!(
+        text.ends_with("録画 1本（解析できなかった 1本、解析結果がない 0本）"),
+        "{text}"
+    );
+    let missing = vec![Recording {
+        file_name: "a.mp4".into(),
+        start: AT_22,
+        motion: Motion::Missing,
+    }];
+    let text = compose(&night(), &missing);
+    assert!(
+        text.ends_with("録画 1本（解析できなかった 0本、解析結果がない 1本）"),
+        "{text}"
+    );
+}
+
+#[test]
 fn quiet_and_empty_nights_are_still_reported() {
     let quiet = vec![Recording {
         file_name: "a.mp4".into(),
@@ -230,4 +254,42 @@ async fn reads_reports_through_api_hub_and_queues_one_notification() {
         })]
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn list_fails_when_pagination_does_not_advance() {
+    for pages in [
+        vec![json!({"contents":[],"is_truncated":true,"next_continuation_token":"same"}); 2],
+        vec![json!({"contents":[],"is_truncated":true,"next_continuation_token":null})],
+    ] {
+        let pages = Arc::new(Mutex::new(pages));
+        let handler = {
+            let pages = pages.clone();
+            move |Json(_body): Json<Value>| {
+                let pages = pages.clone();
+                async move {
+                    let mut pages = pages.lock().unwrap();
+                    let next = if pages.len() > 1 {
+                        pages.remove(0)
+                    } else {
+                        pages[0].clone()
+                    };
+                    Json(next)
+                }
+            }
+        };
+        let app = Router::new()
+            .route("/s3/list_objects_v2", post(handler))
+            .with_state(());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = ApiHub {
+            http: reqwest::Client::new(),
+            base: format!("http://{}", listener.local_addr().unwrap()),
+            bucket: "b".into(),
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let error = api.list("camera/").await.unwrap_err().to_string();
+        assert!(error.contains("did not advance"), "{error}");
+        server.abort();
+    }
 }
